@@ -49,6 +49,8 @@ jobs:
       - run: ./prepare-player.ps1 -Profile debug
       - run: cargo test --locked -- --test-threads=1
       - run: ./package-windows.ps1
+        env:
+          CIELATA_UPDATE_REPO: ${{ github.repository }}
       - uses: actions/upload-artifact@v4
         with:
           name: cielata-Windows-X64

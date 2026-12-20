@@ -365,6 +365,13 @@ fn saved_maximize_does_not_show_an_unpainted_window() {
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const NOTES: &[(&str, &[(&str, &str)])] = &[
     (
+        "0.4.2",
+        &[
+            ("Background updates", "Cielata checks for new releases without delaying startup or interrupting playback."),
+            ("Update and restart", "On Windows x64, choose Update & restart to download and verify a new stable release. Cielata backs up the previous app files and keeps your data in place."),
+        ],
+    ),
+    (
         "0.4.1",
         &[
             ("Torrent playback", "Cielata now downloads pieces around playback and seeks. Watching the entire video can still download the full file."),
