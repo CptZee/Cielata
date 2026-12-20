@@ -33,23 +33,95 @@ fn repository() -> Option<String> {
         .then_some(repo)
 }
 
-fn check(repo: &str) -> Option<String> {
+struct Release {
+    repo: String,
+    tag: String,
+    digest: Option<String>,
+    failed: bool,
+}
+
+fn portable_digest(data: &serde_json::Value) -> Option<String> {
+    let asset = data["assets"]
+        .as_array()?
+        .iter()
+        .find(|a| a["name"] == "Cielata-Portable-x64.zip")?;
+    let hash = asset["digest"].as_str()?.strip_prefix("sha256:")?;
+    (hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())).then(|| hash.to_owned())
+}
+
+fn release(repo: &str, data: &serde_json::Value, trusted: Option<&str>) -> Option<Release> {
+    let tag = data["tag_name"].as_str()?;
+    if data["draft"] != false
+        || data["prerelease"] != false
+        || !tag
+            .strip_prefix('v')
+            .unwrap_or(tag)
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b == b'.')
+        || version(tag)? <= version(env!("CARGO_PKG_VERSION"))?
+    {
+        return None;
+    }
+    Some(Release {
+        repo: repo.into(),
+        tag: tag.into(),
+        digest: trusted
+            .filter(|r| *r == repo)
+            .and_then(|_| portable_digest(data)),
+        failed: false,
+    })
+}
+
+fn check(repo: &str) -> Option<Release> {
     let response = ureq::get(&format!(
         "https://api.github.com/repos/{repo}/releases/latest"
     ))
     .set("User-Agent", "Cielata")
-    .timeout(Duration::from_secs(2))
+    .timeout(Duration::from_secs(10))
     .call()
     .ok()?;
     let data: serde_json::Value = serde_json::from_str(&response.into_string().ok()?).ok()?;
-    let tag = data["tag_name"].as_str()?;
-    (version(tag)? > version(env!("CARGO_PKG_VERSION"))?).then(|| tag.to_owned())
+    release(repo, &data, option_env!("CIELATA_UPDATE_REPO"))
+}
+
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+fn install(release: &Release, digest: &str) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    let exe = std::env::current_exe()?;
+    let shell = std::path::PathBuf::from(
+        std::env::var_os("SystemRoot").ok_or(std::io::ErrorKind::NotFound)?,
+    )
+    .join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+    std::process::Command::new(shell)
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            include_str!("../restart-update.ps1"),
+        ])
+        .env("CIELATA_INSTALLER", include_str!("../update-portable.ps1"))
+        .env("CIELATA_PARENT", std::process::id().to_string())
+        .env(
+            "CIELATA_FOLDER",
+            exe.parent().ok_or(std::io::ErrorKind::NotFound)?,
+        )
+        .env("CIELATA_HASH", digest)
+        .env(
+            "CIELATA_DOWNLOAD",
+            format!(
+                "https://github.com/{}/releases/download/{}/Cielata-Portable-x64.zip",
+                release.repo, release.tag
+            ),
+        )
+        .creation_flags(0x08000000)
+        .spawn()
+        .map(|_| ())
 }
 
 pub struct Splash {
     start: Option<Instant>,
-    pending: Option<mpsc::Receiver<Option<String>>>,
-    update: Option<(String, String)>,
+    pending: Option<mpsc::Receiver<Option<Release>>>,
+    update: Option<Release>,
 }
 impl Splash {
     pub fn new() -> Self {
@@ -66,6 +138,41 @@ impl Splash {
             update: None,
         }
     }
+    pub fn finished(&self) -> bool {
+        self.pending.is_none() && self.update.is_none()
+    }
+
+    pub fn prompt(&mut self, ctx: &Context) {
+        let Some(update) = &mut self.update else {
+            return;
+        };
+        let modal = Modal::new(Id::new("available-update")).show(ctx, |ui| {
+            ui.set_max_width((ctx.screen_rect().width() - 64.).clamp(160., 360.));
+            ui.heading(format!("Cielata {} is available", update.tag));
+            #[cfg(all(target_os="windows", target_arch="x86_64"))]
+            if let Some(hash) = &update.digest
+                && std::env::current_exe().is_ok_and(|path| path.file_name().is_some_and(|name| name.eq_ignore_ascii_case("cielata.exe"))) {
+                ui.label("Cielata will close, download the update and restart. Your data stays in place.");
+                if ui.button("Update & restart").clicked() {
+                    if install(update, hash).is_ok() {
+                        ctx.send_viewport_cmd(ViewportCommand::Close);
+                        return true;
+                    }
+                    update.failed = true;
+                }
+                if update.failed { ui.label("Could not start the updater. Try the release page."); }
+            }
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("View release").clicked() {
+                    let _ = open::that_detached(format!("https://github.com/{}/releases/tag/{}", update.repo, update.tag));
+                }
+                ui.button("Later").clicked()
+            }).inner
+        });
+        if modal.inner || modal.should_close() {
+            self.update = None;
+        }
+    }
     pub fn show(&mut self, ctx: &Context, reduced: bool) -> bool {
         let t = self
             .start
@@ -75,20 +182,21 @@ impl Splash {
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
                 Ok(tag) => {
-                    self.update = tag.zip(repository());
+                    self.update = tag;
                     self.pending = None;
                 }
-                Err(mpsc::TryRecvError::Empty) if t < 0.75 => {}
+                Err(mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(100))
+                }
                 _ => self.pending = None,
             }
         }
-        if self.update.is_none()
-            && ((self.pending.is_none() && t >= 0.45)
-                || ctx.input(|i| i.key_pressed(Key::Escape) || i.key_pressed(Key::Enter)))
-        {
+        if t >= 0.45 || ctx.input(|i| i.key_pressed(Key::Escape) || i.key_pressed(Key::Enter)) {
+            if t < 0.45 {
+                self.start = Some(Instant::now() - Duration::from_secs(1));
+            }
             return false;
         }
-        let mut proceed = false;
         CentralPanel::default()
             .frame(Frame::NONE.fill(ctx.style().visuals.panel_fill))
             .show(ctx, |ui| {
@@ -126,9 +234,7 @@ impl Splash {
                     FontId::proportional(23.),
                     Color32::WHITE,
                 );
-                let status = if let Some((tag, _)) = &self.update {
-                    format!("Cielata {tag} is available")
-                } else if self.pending.is_some() {
+                let status: String = if self.pending.is_some() {
                     "Checking for updates…".into()
                 } else {
                     "Starting Cielata…".into()
@@ -140,28 +246,7 @@ impl Splash {
                     FontId::proportional(15.),
                     ui.visuals().text_color(),
                 );
-                if let Some((_, repo)) = &self.update {
-                    let rect = Rect::from_center_size(center + vec2(0., 108.), vec2(276., 38.));
-                    if ui
-                        .put(
-                            Rect::from_min_size(rect.min, vec2(140., 38.)),
-                            Button::new("View release").fill(ui.visuals().selection.bg_fill),
-                        )
-                        .clicked()
-                    {
-                        let _ = open::that_detached(format!(
-                            "https://github.com/{repo}/releases/latest"
-                        ));
-                        proceed = true;
-                    }
-                    proceed |= ui
-                        .put(
-                            Rect::from_min_size(rect.min + vec2(150., 0.), vec2(126., 38.)),
-                            Button::new("Continue"),
-                        )
-                        .clicked()
-                        || ctx.input(|i| i.key_pressed(Key::Escape));
-                } else {
+                {
                     for i in 0..3 {
                         let k = if reduced {
                             1.
@@ -177,11 +262,6 @@ impl Splash {
                     ctx.request_repaint_after(Duration::from_millis(if reduced { 70 } else { 16 }));
                 }
             });
-        if proceed {
-            self.update = None;
-            self.start = Some(Instant::now() - Duration::from_secs(1));
-            ctx.request_repaint();
-        }
         true
     }
 }
@@ -201,6 +281,31 @@ fn pending_check_cannot_block_startup() {
         update: None,
     };
     assert!(!splash.show(&Context::default(), false));
+    assert!(!splash.finished());
+    _tx.send(None).unwrap();
+    assert!(!splash.show(&Context::default(), false));
+    assert!(splash.finished());
+}
+
+#[test]
+fn only_trusted_stable_portable_releases_can_install() {
+    let mut data = serde_json::json!({"tag_name":"v99.0.0","draft":false,"prerelease":false,
+        "assets":[{"name":"Cielata-Portable-x64.zip","digest":format!("sha256:{}", "a".repeat(64))}]});
+    let parse = |v: &serde_json::Value| release("a/b", v, Some("a/b"));
+    assert!(parse(&data).unwrap().digest.is_some());
+    assert!(
+        release("a/b", &data, Some("other/repo"))
+            .unwrap()
+            .digest
+            .is_none()
+    );
+    data["assets"][0]["digest"] = "sha256:bad".into();
+    assert!(parse(&data).unwrap().digest.is_none());
+    data["prerelease"] = true.into();
+    assert!(parse(&data).is_none());
+    data["prerelease"] = false.into();
+    data["tag_name"] = env!("CARGO_PKG_VERSION").into();
+    assert!(parse(&data).is_none());
 }
 
 #[test]

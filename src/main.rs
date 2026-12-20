@@ -2353,7 +2353,9 @@ impl eframe::App for App {
             if splash.show(ctx, self.playback.reduce_motion) {
                 return;
             }
-            self.startup = None;
+            if splash.finished() {
+                self.startup = None;
+            }
         }
         self.posters.begin_frame(ctx);
         self.posters.preview.tick();
@@ -2379,7 +2381,11 @@ impl eframe::App for App {
             storage.flush();
         }
         if !self.player.active() {
-            self.notes.show(ctx);
+            if let Some(startup) = &mut self.startup {
+                startup.prompt(ctx);
+            } else {
+                self.notes.show(ctx);
+            }
         }
         let (video, meta) = self
             .browse_video

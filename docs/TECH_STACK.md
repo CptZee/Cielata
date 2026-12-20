@@ -63,6 +63,8 @@ The five marked Rust releases were present in this checkout's Cargo source cache
 | [Stremio add-on protocol](https://github.com/Stremio/stremio-addon-sdk/blob/master/docs/protocol.md) | Catalogs, metadata, streams and subtitles. Check Cinemeta requests in src/discovery.rs and src/calendar.rs. |
 | [OpenSubtitles REST reference](https://opensubtitles.stoplight.io/docs/opensubtitles-api) † | Background only. src/player/tracks.rs calls the OpenSubtitles v3 Stremio add-on. Follow the add-on protocol for those requests. |
 
+- [GitHub Releases](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) supplies the latest stable tag and asset digest. Check src/startup.rs and restart-update.ps1 against the ZIP name in package-windows.ps1.
+
 ## Automation
 
 - [GitHub Actions](https://docs.github.com/en/actions) covers triggers, permissions and runner behavior.
