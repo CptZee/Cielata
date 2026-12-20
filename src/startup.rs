@@ -260,6 +260,13 @@ fn saved_maximize_does_not_show_an_unpainted_window() {
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const NOTES: &[(&str, &[(&str, &str)])] = &[
     (
+        "0.4.1",
+        &[
+            ("Torrent playback", "Cielata now downloads pieces around playback and seeks. Watching the entire video can still download the full file."),
+            ("Cache cleanup", "Windows clears abandoned playback folders on startup. Cielata retries failed deletions and limits Quick Resume to 2 GiB for 30 minutes."),
+        ],
+    ),
+    (
         "0.4.0",
         &[
             (

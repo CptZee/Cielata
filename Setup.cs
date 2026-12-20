@@ -6,7 +6,7 @@ using System.Reflection;
 using System.Windows.Forms;
 using Microsoft.Win32;
 [assembly:AssemblyTitle("Cielata Setup")]
-[assembly:AssemblyVersion("0.4.0.0")]
+[assembly:AssemblyVersion("0.4.1.0")]
 class Setup {
     const string Key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Cielata";
     static readonly string[] Files = {"cielata.exe","libmpv-2.dll","CREDITS.txt"};
@@ -60,7 +60,7 @@ class Setup {
             dynamic link=shell.CreateShortcut(shortcut);
             link.TargetPath=exe;link.WorkingDirectory=root;link.IconLocation=exe+",0";link.Save();
             using(var reg=Registry.CurrentUser.CreateSubKey(Key)){
-                reg.SetValue("DisplayName","Cielata");reg.SetValue("DisplayVersion","0.4.0");
+                reg.SetValue("DisplayName","Cielata");reg.SetValue("DisplayVersion","0.4.1");
                 reg.SetValue("DisplayIcon",exe);reg.SetValue("InstallLocation",root);
                 reg.SetValue("UninstallString","\""+setup+"\" --uninstall");
             }
