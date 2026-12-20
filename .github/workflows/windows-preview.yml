@@ -1,0 +1,70 @@
+name: Windows preview
+on:
+  push:
+    branches: [codex/preview]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: windows-preview
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/codex/preview'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CIELATA_DISCORD_APP_ID: "${{ vars.CIELATA_DISCORD_APP_ID || '1583392637799506112' }}"
+      CIELATA_AUTH_URL: ${{ vars.CIELATA_AUTH_URL }}
+      CIELATA_API_URL: ${{ vars.CIELATA_API_URL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: ./prepare-player.ps1 -Profile debug
+      - run: cargo test --locked -- --test-threads=1
+      - name: Build and self-test Windows packages
+        run: ./package-windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-preview
+          path: |
+            target/windows-unsigned/Cielata-Portable-x64.zip
+            target/windows-unsigned/Cielata-Setup-x64.exe
+            target/windows-unsigned/SHA256SUMS.txt
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-preview
+      - name: Refresh Windows prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=(Cielata-Portable-x64.zip Cielata-Setup-x64.exe SHA256SUMS.txt)
+          tr -d '\r' < SHA256SUMS.txt | sha256sum --check -
+          head=$(gh api "repos/$GH_REPO/git/ref/heads/codex/preview" --jq .object.sha)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "Skipping superseded preview"
+            exit 0
+          fi
+          notes="Unsigned Windows x64 preview from $GITHUB_SHA. Run the Setup EXE to install or extract the portable ZIP and launch cielata.exe. Verify downloads with SHA256SUMS.txt."
+          if gh release view preview >/dev/null 2>&1; then
+            test "$(gh release view preview --json isPrerelease --jq .isPrerelease)" = true
+            gh release upload preview "${files[@]}" --clobber
+            gh api --method PATCH "repos/$GH_REPO/git/refs/tags/preview" -f sha="$GITHUB_SHA" -F force=true
+            gh release edit preview --notes "$notes" --prerelease
+          else
+            gh release create preview "${files[@]}" --target "$GITHUB_SHA" --title "Cielata Windows Preview" --notes "$notes" --prerelease --latest=false
+          fi
+
