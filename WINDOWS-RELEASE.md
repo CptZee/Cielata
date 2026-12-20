@@ -1,5 +1,5 @@
 
-# Cielata 0.4.1 Windows release checks
+# Cielata 0.4.2 Windows release checks
 
 ## Automated coverage on Windows 11 Pro for Workstations 10.0.26300
 

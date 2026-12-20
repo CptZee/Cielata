@@ -2,7 +2,7 @@
 license = "MIT"
 name = "cielata"
 edition = "2024"
-version = "0.4.1"
+version = "0.4.2"
 
 [dependencies]
 quick-xml = "0.41"
