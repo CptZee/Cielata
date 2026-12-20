@@ -60,7 +60,7 @@ jobs:
 
   publish:
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    needs: windows
+    needs: [windows, desktop]
     runs-on: ubuntu-latest
     concurrency: cielata-stable
     permissions:
@@ -68,8 +68,22 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: cielata-Windows-X64
-      - name: Publish a new stable Windows version
+          pattern: cielata-*
+      - name: Prepare and verify desktop downloads
+        run: |
+          set -euo pipefail
+          cp cielata-Windows-X64/{Cielata-Portable-x64.zip,Cielata-Setup-x64.exe,SHA256SUMS.txt} .
+          tr -d '\r' < SHA256SUMS.txt | sha256sum --check -
+          cp cielata-Linux-X64/cielata.tar.gz Cielata-Linux-x64.tar.gz
+          cp cielata-macOS-ARM64/cielata.tar.gz Cielata-macOS-arm64.tar.gz
+          for archive in Cielata-*.tar.gz; do
+            tar -tzf "$archive" cielata CREDITS.txt
+          done
+          files=(Cielata-Portable-x64.zip Cielata-Setup-x64.exe Cielata-Linux-x64.tar.gz Cielata-macOS-arm64.tar.gz)
+          for file in "${files[@]}"; do test -s "$file"; done
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+      - name: Publish a new stable desktop version
         env:
           VERSION: ${{ needs.windows.outputs.version }}
           GH_TOKEN: ${{ github.token }}
@@ -91,14 +105,12 @@ jobs:
             echo "Tag $tag already exists, skipping"
             exit 0
           fi
-          files=(Cielata-Portable-x64.zip Cielata-Setup-x64.exe SHA256SUMS.txt)
-          for file in "${files[@]}"; do test -s "$file"; done
-          tr -d '\r' < SHA256SUMS.txt | sha256sum --check -
+          files=(Cielata-Portable-x64.zip Cielata-Setup-x64.exe Cielata-Linux-x64.tar.gz Cielata-macOS-arm64.tar.gz SHA256SUMS.txt)
           head=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
           if [[ "$head" != "$GITHUB_SHA" ]]; then
             echo "Skipping superseded main commit"
             exit 0
           fi
           gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" \
-            --title "Cielata $VERSION for Windows" --generate-notes \
-            --notes "Unsigned Windows x64 builds. Run the installer or extract the portable ZIP and launch cielata.exe. Verify downloads with SHA256SUMS.txt."
+            --title "Cielata $VERSION" --generate-notes \
+            --notes "Windows x64: unsigned installer or portable ZIP. Linux x64 and macOS Apple Silicon: extract the tar.gz archive and run cielata. Install libmpv separately for playback on Linux and macOS. Verify downloads with SHA256SUMS.txt."
