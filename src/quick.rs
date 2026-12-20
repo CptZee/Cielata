@@ -31,6 +31,7 @@ fn discard(dir: &Path) {
 pub fn start_cleanup() {
     std::thread::spawn(|| {
         loop {
+            crate::storage::retry_cleanup();
             cleanup();
             std::thread::sleep(Duration::from_secs(30));
         }
@@ -39,7 +40,7 @@ pub fn start_cleanup() {
 fn cleanup() {
     let _lock = LOCK.lock().unwrap();
     if let Ok(dir) = slot()
-        && !fresh(&dir)
+        && (!fresh(&dir) || fits(&dir.join("video"), &mut { LIMIT }, 0).is_err())
     {
         discard(&dir);
     }

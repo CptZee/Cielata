@@ -210,7 +210,7 @@ impl Work {
         Ok(())
     }
     fn run(&self, url: String, lua: &str, party: bool) -> Result<(), String> {
-        let dir = crate::storage::temporary().map_err(|_| "Cannot create media cache")?;
+        let dir = crate::storage::PlaybackDir::new().map_err(|_| "Cannot create media cache")?;
         let script = dir.path().join("playback.lua");
         std::fs::write(&script, lua).map_err(|_| "Cannot configure playback")?;
         let mut engine = Engine::new(&script, party || self.resume.is_some())?;

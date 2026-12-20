@@ -2,7 +2,7 @@
 
 # Cielata
 
-[![MIT license](https://img.shields.io/badge/License-MIT-8057D9)](LICENSE) [![Windows tests](https://github.com/CptZee/Cielata/actions/workflows/windows-tests.yml/badge.svg)](https://github.com/CptZee/Cielata/actions/workflows/windows-tests.yml) [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4)](WINDOWS-RELEASE.md) [![Rust edition 2024](https://img.shields.io/badge/Rust-2024-CE422B)](Cargo.toml) [![egui 0.31](https://img.shields.io/badge/egui-0.31-8057D9)](Cargo.toml) [![libmpv](https://img.shields.io/badge/playback-libmpv-654399)](prepare-player.ps1) [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-optional-4169E1)](DATABASE.md)
+[![MIT license](https://img.shields.io/badge/License-MIT-8057D9)](LICENSE) [![Desktop build on main](https://github.com/CptZee/Cielata/actions/workflows/cielata-desktop.yml/badge.svg?branch=main&event=push)](https://github.com/CptZee/Cielata/actions/workflows/cielata-desktop.yml?query=branch%3Amain+event%3Apush) [![Latest published Windows release](https://img.shields.io/github/v/release/CptZee/Cielata?label=Windows%20release&color=2ea44f)](https://github.com/CptZee/Cielata/releases/latest) [![Windows tests](https://github.com/CptZee/Cielata/actions/workflows/windows-tests.yml/badge.svg)](https://github.com/CptZee/Cielata/actions/workflows/windows-tests.yml) [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4)](WINDOWS-RELEASE.md) [![Rust edition 2024](https://img.shields.io/badge/Rust-2024-CE422B)](Cargo.toml) [![egui 0.31](https://img.shields.io/badge/egui-0.31-8057D9)](Cargo.toml) [![libmpv](https://img.shields.io/badge/playback-libmpv-654399)](prepare-player.ps1) [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-optional-4169E1)](DATABASE.md)
 
 A desktop media player for movies and series. Give each viewer their own watchlist, pick up an episode where you left off, and keep watching in a mini player while you browse.
 
@@ -29,6 +29,8 @@ The preparation script downloads a pinned Windows libmpv archive and checks its 
 A local profile works without a Cielata account. Settings and viewing data live in the **Data** folder beside the executable. Use a writable folder and keep it private.
 
 This source build ships without a hosted account service or Discord application ID. Catalogs, artwork, news, add-ons and other online features may still contact third parties. Torrent playback connects to peers and can expose your IP address. Use only content you have permission to access.
+
+Torrent playback fetches pieces around the current position and seeks. Watching the entire video can still cache the full file. Quick Resume can keep one unfinished playback cache up to 2 GiB per installation for 30 minutes. Cleanup runs every 30 seconds while the app is open. Windows also checks for abandoned playback folders on startup and retries failed deletions.
 
 [Services and configuration](SERVICES.md) · [Database](DATABASE.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 

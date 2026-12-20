@@ -1,0 +1,59 @@
+name: Cielata iOS
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Build target
+        required: true
+        type: choice
+        options: [simulator, unsigned-device]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      TARGET: ${{ inputs.target }}
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Generate project
+        working-directory: mobile/ios
+        run: |
+          xcodebuild -version
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+      - name: Compile and verify bundled resources
+        working-directory: mobile/ios
+        run: |
+          set -euo pipefail
+          case "$TARGET" in
+            simulator) platform='iOS Simulator'; sdk=iphonesimulator ;;
+            unsigned-device) platform=iOS; sdk=iphoneos ;;
+            *) exit 1 ;;
+          esac
+          xcodebuild -project Cielata.xcodeproj -scheme Cielata -configuration Release \
+            -destination "generic/platform=$platform" -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO build
+          app="build/Build/Products/Release-$sdk/Cielata.app"
+          for file in Cielata Info.plist app.js index.html style.css cielata.png; do
+            test -s "$app/$file" || { echo "Missing $file"; exit 1; }
+          done
+          plutil -lint "$app/Info.plist"
+          mkdir -p "$GITHUB_WORKSPACE/output"
+          if [[ "$TARGET" == simulator ]]; then
+            ditto -c -k --keepParent "$app" "$GITHUB_WORKSPACE/output/Cielata-Simulator.zip"
+          else
+            mkdir Payload
+            ditto "$app" Payload/Cielata.app
+            ditto -c -k --keepParent Payload "$GITHUB_WORKSPACE/output/Cielata-Unsigned.ipa"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cielata-${{ inputs.target }}
+          path: output/*
+          if-no-files-found: error
+          retention-days: 7

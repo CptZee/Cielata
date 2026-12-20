@@ -3106,6 +3106,10 @@ fn main() -> eframe::Result {
     };
     #[cfg(windows)]
     let tag = instance.tag.clone();
+    #[cfg(windows)]
+    if let Ok(root) = storage::root() {
+        storage::collect_abandoned(&root.join("temp"));
+    }
     let persistence_path = match storage::settings() {
         Ok(path) => {
             analytics::start(path.parent().expect("settings folder"));

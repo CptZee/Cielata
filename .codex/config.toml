@@ -1,0 +1,10 @@
+[mcp_servers.context7]
+url = "https://mcp.context7.com/mcp"
+enabled_tools = ["resolve-library-id", "query-docs"]
+
+[mcp_servers.neon_docs]
+url = "https://mcp.neon.tech/mcp"
+enabled_tools = ["get_doc"]
+
+[mcp_servers.openai_docs]
+url = "https://developers.openai.com/mcp"
