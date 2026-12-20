@@ -2390,6 +2390,7 @@ impl eframe::App for App {
             self.house.locked || self.house.user().kid,
             meta,
             video.activity(),
+            video.progress(),
         );
         if !self.player.active()
             || self.party.active()

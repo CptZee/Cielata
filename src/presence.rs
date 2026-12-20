@@ -17,7 +17,7 @@ pub struct Sharing {
 #[derive(Default)]
 pub struct Presence {
     friends: Option<tokio::sync::watch::Sender<Option<(String, String)>>>,
-    discord: Option<tokio::sync::watch::Sender<Option<String>>>,
+    discord: Option<tokio::sync::watch::Sender<Option<Value>>>,
     status: std::sync::Arc<std::sync::Mutex<[String; 2]>>,
 }
 impl library::Library {
@@ -49,7 +49,7 @@ impl library::Library {
             privacy::consent(
                 ui,
                 "Discord",
-                "Send browsing or playback status, title, episode number and pause state to the Discord desktop app. Visibility follows your Discord activity settings.",
+                "Send browsing or playback status, title, episode details, public artwork, playback timing and pause state to the Discord desktop app. Visibility follows your Discord activity settings.",
                 &mut s.discord,
                 &mut s.pending[1],
                 &mut s.discord_ok,
@@ -86,6 +86,119 @@ fn describe(m: Option<&Value>, active: Option<(&str, f64, bool)>) -> String {
     }
     format!("{verb} · {name}{suffix}")
 }
+fn short_label(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars().filter(|c| !c.is_control()) {
+        if out.len() + c.len_utf8() > 128 {
+            break;
+        }
+        out.push(c);
+    }
+    out.trim().to_owned()
+}
+
+fn discord_activity(
+    m: Option<&Value>,
+    active: Option<(&str, f64, bool)>,
+    progress: Option<(f64, f64, bool)>,
+    now: i64,
+) -> Value {
+    let mut card = json!({"type":3,"details":"Browsing Cielata","assets":{"large_image":"cielata","large_text":"Cielata"}});
+    let (Some(m), Some((key, _, paused))) = (m, active) else {
+        return card;
+    };
+    let mut parts = key.split(':');
+    let id = field(m, "id");
+    let title = short_label(field(m, "name"));
+    if id.is_empty() || parts.next() != Some(id) || title.is_empty() {
+        return card;
+    }
+    card["details"] = json!(if title.chars().count() == 1 {
+        format!("Watching {title}")
+    } else {
+        title
+    });
+    let mut state = Vec::new();
+    if paused {
+        state.push("Paused".to_owned());
+    }
+    if let (Some(s), Some(e)) = (parts.next(), parts.next())
+        && let (Ok(s), Ok(e)) = (s.parse::<u16>(), e.parse::<u16>())
+    {
+        state.push(format!("Season {s} • Episode {e}"));
+        if let Some(v) = m["videos"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|v| v["id"] == key))
+        {
+            let name = field(v, "name");
+            let name = if name.is_empty() {
+                field(v, "title")
+            } else {
+                name
+            };
+            if !name.trim().is_empty() {
+                state.push(name.to_owned());
+            }
+        }
+    }
+    if !state.is_empty() {
+        card["state"] = json!(short_label(&state.join(" • ")));
+    }
+    // Never forward arbitrary add-on URLs or signed query strings.
+    let poster = field(m, "poster");
+    let art = if let Some(digits) = id
+        .strip_prefix("tt")
+        .filter(|d| !d.is_empty() && d.len() <= 12 && d.bytes().all(|b| b.is_ascii_digit()))
+    {
+        Some(format!(
+            "https://images.metahub.space/poster/medium/tt{digits}/img"
+        ))
+    } else if poster.starts_with("https://image.tmdb.org/t/p/")
+        && poster.len() < 256
+        && !poster.contains(['?', '#', '\\'])
+    {
+        Some(poster.to_owned())
+    } else {
+        None
+    };
+    if let Some(url) = art {
+        card["assets"] = json!({"large_image":url,"large_text":card["details"],"small_image":"cielata","small_text":"Cielata"});
+    }
+    if !paused
+        && let Some((pos, duration, false)) = progress
+        && (0.0..duration).contains(&pos)
+        && duration.is_finite()
+        && duration < 1e9
+    {
+        let start = now - pos.floor() as i64;
+        card["timestamps"] = json!({"start":start,"end":start+duration.ceil() as i64});
+    }
+    card
+}
+
+#[test]
+fn discord_playback_card() {
+    let m = json!({"name":"Dexter","id":"tt123","videos":[{"id":"tt123:7:3","title":"Example"}],"poster":"https://private/token"});
+    let build = |paused| {
+        discord_activity(
+            Some(&m),
+            Some(("tt123:7:3", 0., paused)),
+            Some((496., 3240., false)),
+            1000,
+        )
+    };
+    let card = build(false);
+    assert_eq!(card["details"], "Dexter");
+    assert_eq!(card["state"], "Season 7 • Episode 3 • Example");
+    assert_eq!(card["timestamps"], json!({"start":504,"end":3744}));
+    assert!(!card.to_string().contains("private"));
+    assert!(build(true)["timestamps"].is_null());
+    assert_eq!(
+        discord_activity(Some(&m), Some(("other", 0., false)), None, 0)["details"],
+        "Browsing Cielata"
+    );
+}
+
 impl Presence {
     pub fn tick(
         &mut self,
@@ -93,6 +206,7 @@ impl Presence {
         hidden: bool,
         m: Option<&Value>,
         active: Option<(&str, f64, bool)>,
+        progress: Option<(f64, f64, bool)>,
     ) {
         let allowed = !hidden && !lib.private;
         let friends =
@@ -157,7 +271,7 @@ impl Presence {
             }
         }
         if discord && self.discord.is_none() {
-            let (tx, mut rx) = tokio::sync::watch::channel::<Option<String>>(None);
+            let (tx, mut rx) = tokio::sync::watch::channel::<Option<Value>>(None);
             self.discord = Some(tx);
             let status = self.status.clone();
             std::thread::spawn(move || {
@@ -194,7 +308,31 @@ impl Presence {
             });
         }
         if let Some(tx) = &self.discord {
-            let desired = text.filter(|_| discord);
+            let mut desired = discord.then(|| {
+                discord_activity(
+                    m,
+                    active,
+                    progress,
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_secs() as i64,
+                )
+            });
+            // Ignore clock rounding while still updating after seeks.
+            if let (Some(old), Some(new)) = (tx.borrow().as_ref(), desired.as_mut())
+                && let (Some(a), Some(b)) = (
+                    old["timestamps"]["start"].as_i64(),
+                    new["timestamps"]["start"].as_i64(),
+                )
+                && a.abs_diff(b) <= 1
+                && old["timestamps"]["end"]
+                    .as_i64()
+                    .zip(new["timestamps"]["end"].as_i64())
+                    .is_some_and(|(x, y)| x.abs_diff(y) <= 1)
+            {
+                new["timestamps"] = old["timestamps"].clone();
+            }
             if *tx.borrow() != desired {
                 let _ = tx.send(desired);
             }
@@ -248,7 +386,7 @@ async fn receive(pipe: &mut (impl AsyncRead + Unpin)) -> io::Result<(u32, Value)
     Ok((op, serde_json::from_slice(&data)?))
 }
 async fn run_discord(
-    rx: &mut tokio::sync::watch::Receiver<Option<String>>,
+    rx: &mut tokio::sync::watch::Receiver<Option<Value>>,
     status: &std::sync::Mutex<[String; 2]>,
 ) -> io::Result<()> {
     if APP_ID.is_empty() { return Err(io::Error::other("Discord application ID is not configured")); }
@@ -256,7 +394,7 @@ async fn run_discord(
 }
 async fn discord_session(
     mut pipe: impl AsyncRead + AsyncWrite + Unpin,
-    rx: &mut tokio::sync::watch::Receiver<Option<String>>,
+    rx: &mut tokio::sync::watch::Receiver<Option<Value>>,
     status: &std::sync::Mutex<[String; 2]>,
 ) -> io::Result<()> {
     frame(&mut pipe, 0, json!({"v":1,"client_id":APP_ID})).await?;
@@ -269,7 +407,7 @@ async fn discord_session(
     loop {
         let current = rx.borrow_and_update().clone();
         nonce += 1;
-        let activity = current.as_ref().map(|s| json!({"details":s,"type":3}));
+        let activity = current.as_ref();
         frame(&mut writer,1,json!({"cmd":"SET_ACTIVITY","args":{"pid":std::process::id(),"activity":activity},"nonce":nonce.to_string()})).await?;
         if current.is_none() {
             return Ok(());
@@ -313,7 +451,8 @@ fn only_catalog_identity_is_shared() {
 #[tokio::test]
 async fn desktop_shares_and_clears_activity() {
     let (client, mut server) = tokio::io::duplex(4096);
-    let (tx, mut rx) = tokio::sync::watch::channel(Some("Watching · Example".to_owned()));
+    let (tx, mut rx) =
+        tokio::sync::watch::channel(Some(json!({"details":"Watching · Example","type":3})));
     let status = std::sync::Mutex::new(Default::default());
     let peer = async {
         let (op, hello) = receive(&mut server).await.unwrap();
