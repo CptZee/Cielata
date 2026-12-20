@@ -30,6 +30,8 @@ A local profile works without a Cielata account. Settings and viewing data live 
 
 This source build ships without a hosted account service or Discord application ID. Catalogs, artwork, news, add-ons and other online features may still contact third parties. Torrent playback connects to peers and can expose your IP address. Use only content you have permission to access.
 
+Torrent playback fetches pieces around the current position and seeks. Watching the entire video can still cache the full file. Quick Resume can keep one unfinished playback cache up to 2 GiB per installation for 30 minutes. Cleanup runs every 30 seconds while the app is open. Windows also checks for abandoned playback folders on startup and retries failed deletions.
+
 [Services and configuration](SERVICES.md) · [Database](DATABASE.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
 [Terms](TERMS.txt) · [Privacy](PRIVACY.txt) · [Community guidelines](COMMUNITY.txt) · [Credits](CREDITS.txt)

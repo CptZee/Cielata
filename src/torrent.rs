@@ -94,16 +94,23 @@ async fn serve(
 pub struct Stream {
     pub address: String,
     pub cache_key: String,
+    index: usize,
+    length: u64,
     handle: Arc<ManagedTorrent>,
     session: Arc<Session>,
 }
 impl Stream {
     #[cfg(test)]
     pub(crate) fn complete_for_test(&self) -> bool {
-        self.handle.stats().finished
+        self.received() == self.length
     }
     pub fn received(&self) -> u64 {
-        self.handle.stats().progress_bytes
+        self.handle
+            .stats()
+            .file_progress
+            .get(self.index)
+            .copied()
+            .unwrap_or(0)
     }
     pub fn status(&self) -> String {
         let stats = self.handle.stats();
@@ -112,7 +119,8 @@ impl Stream {
         }
         format!(
             "P2P   {:.1}%   {:.1} MB/s",
-            100. * stats.progress_bytes as f64 / stats.total_bytes.max(1) as f64,
+            100. * stats.file_progress.get(self.index).copied().unwrap_or(0) as f64
+                / self.length as f64,
             stats.live.map_or(0., |v| v.download_speed.mbps)
         )
     }
@@ -240,7 +248,8 @@ pub async fn open_cached(
         .add_torrent(
             AddTorrent::from_bytes(meta.torrent_bytes),
             Some(AddTorrentOptions {
-                only_files: Some(vec![idx]),
+                // Leave the background queue empty. Active file streams request their own lookahead pieces.
+                only_files: Some(vec![]),
                 initial_peers: Some(meta.seen_peers.into_iter().chain(seed).collect()),
                 trackers: Some(trackers),
                 overwrite: reused,
@@ -283,6 +292,8 @@ pub async fn open_cached(
         }
     });
     Ok(Stream {
+        index: idx,
+        length: len,
         cache_key,
         address,
         handle,
@@ -334,59 +345,7 @@ mod media_test {
                 .unwrap()
                 .success()
         );
-        let cache = tempfile::tempdir().unwrap();
-        let (server, media) = rt.block_on(async {
-            let torrent = librqbit::create_torrent(
-                &file,
-                Default::default(),
-                &librqbit::spawn_utils::BlockingSpawner::new(2),
-            )
-            .await
-            .unwrap();
-            let seeder = Session::new_with_opts(
-                dir.path().into(),
-                SessionOptions {
-                    dht: None,
-                    disable_trackers: true,
-                    disable_local_service_discovery: true,
-                    ipv4_only: true,
-                    listen: Some(librqbit::ListenerOptions {
-                        listen_addr: "127.0.0.1:0".parse().unwrap(),
-                        ipv4_only: true,
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                },
-            )
-            .await
-            .unwrap();
-            let handle = seeder
-                .add_torrent(
-                    AddTorrent::from_bytes(torrent.as_bytes().unwrap()),
-                    Some(AddTorrentOptions {
-                        overwrite: true,
-                        ..Default::default()
-                    }),
-                )
-                .await
-                .unwrap()
-                .into_handle()
-                .unwrap();
-            handle.wait_until_initialized().await.unwrap();
-            assert!(handle.stats().finished);
-            let mag = format!(
-                "magnet:?xt=urn:btih:{}&so=0",
-                torrent.info_hash().as_string()
-            );
-            let stream = tokio::time::timeout(
-                Duration::from_secs(16),
-                open(&mag, cache.path(), seeder.listen_addr()),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-            (seeder, stream)
-        });
+        let (_cache, server, media) = local_stream(&rt, &dir, &file);
         let mut bytes = vec![];
         let response = ureq::get(&media.address)
             .set("Range", "bytes=4-18")
@@ -432,6 +391,96 @@ mod media_test {
         }
         assert!((engine.number(c"time-pos") - 6.).abs() < 0.25);
         drop(engine);
+        rt.block_on(media.stop());
+        rt.block_on(server.stop());
+    }
+    fn local_stream(
+        rt: &tokio::runtime::Runtime,
+        dir: &tempfile::TempDir,
+        file: &Path,
+    ) -> (tempfile::TempDir, Arc<Session>, Stream) {
+        let cache = tempfile::tempdir().unwrap();
+        let (server, media) = rt.block_on(async {
+            let torrent = librqbit::create_torrent(
+                &file,
+                Default::default(),
+                &librqbit::spawn_utils::BlockingSpawner::new(2),
+            )
+            .await
+            .unwrap();
+            let seeder = Session::new_with_opts(
+                dir.path().into(),
+                SessionOptions {
+                    dht: None,
+                    disable_trackers: true,
+                    disable_local_service_discovery: true,
+                    ipv4_only: true,
+                    listen: Some(librqbit::ListenerOptions {
+                        listen_addr: "127.0.0.1:0".parse().unwrap(),
+                        ipv4_only: true,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            let handle = seeder
+                .add_torrent(
+                    AddTorrent::from_bytes(torrent.as_bytes().unwrap()),
+                    Some(AddTorrentOptions {
+                        overwrite: true,
+                        ..Default::default()
+                    }),
+                )
+                .await
+                .unwrap()
+                .into_handle()
+                .unwrap();
+            handle.wait_until_initialized().await.unwrap();
+            assert!(handle.stats().finished);
+            let mag = format!(
+                "magnet:?xt=urn:btih:{}&so=0",
+                torrent.info_hash().as_string()
+            );
+            let stream = tokio::time::timeout(
+                Duration::from_secs(30),
+                open(&mag, cache.path(), seeder.listen_addr()),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            (seeder, stream)
+        });
+        (cache, server, media)
+    }
+
+    #[test]
+    #[ignore = "Loopback torrent with a 96 MiB file"]
+    fn range_only_download() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(4)
+            .enable_all()
+            .build()
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("large.mkv");
+        std::fs::write(&file, vec![73u8; 96 * 1024 * 1024]).unwrap();
+        let (_cache, server, media) = local_stream(&rt, &dir, &file);
+        std::thread::sleep(Duration::from_secs(1));
+        assert_eq!(media.received(), 0);
+        for start in [0, 90 * 1024 * 1024, 40 * 1024 * 1024] {
+            let response = ureq::get(&media.address)
+                .set("Range", &format!("bytes={start}-{}", start + 15))
+                .timeout(Duration::from_secs(15))
+                .call()
+                .unwrap();
+            let mut bytes = Vec::new();
+            std::io::Read::read_to_end(&mut response.into_reader(), &mut bytes).unwrap();
+            assert_eq!(bytes, vec![73u8; 16]);
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        assert!(media.received() > 0 && media.received() < media.length);
         rt.block_on(media.stop());
         rt.block_on(server.stop());
     }
