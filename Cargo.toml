@@ -1,0 +1,57 @@
+[package]
+license = "MIT"
+name = "cielata"
+edition = "2024"
+version = "0.4.0"
+
+[dependencies]
+quick-xml = "0.41"
+libloading = "0.8"
+tokio = { version = "1", features = ["full"] }
+librqbit = { version = "=9.1.0", features = ["disable-upload"] }
+tempfile = "3"
+url = "2"
+
+getrandom = "0.2"
+eframe = { version = "0.31", default-features = false, features = ["default_fonts","glow","x11","wayland","persistence"] }
+image = { version = "0.25", default-features = false, features = ["jpeg","png","webp"] }
+ureq = "2.12"
+open = "5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+percent-encoding = "2"
+rfd = "0.15"
+argon2 = "0.5"
+chrono = "0.4"
+rust_cast = "0.21.0"
+wry = { version = "0.53", default-features = false, features = ["os-webview","x11"] }
+zip = { version = "4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+
+[profile.dev]
+debug = 0
+
+# The packaged development build decodes many images while browsing.
+[profile.dev.package.image]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.image-webp]
+opt-level = 3
+[profile.dev.package.epaint]
+opt-level = 3
+[profile.dev.package.egui]
+opt-level = 3
+
+[build-dependencies]
+winresource = "0.1"
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }
+
+
+
+

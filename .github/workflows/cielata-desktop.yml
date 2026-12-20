@@ -1,0 +1,36 @@
+name: Cielata desktop
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux desktop libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libgl1-mesa-dev libx11-dev libssl-dev pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Package Windows player
+        if: runner.os == 'Windows'
+        run: |
+          ./prepare-player.ps1 -Profile debug
+          ./package-windows.ps1
+      - name: Preserve executable permissions
+        if: runner.os != 'Windows'
+        run: tar -czf cielata.tar.gz CREDITS.txt -C target/release cielata
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cielata-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            target/windows-unsigned/Cielata-Portable-x64.zip
+            target/windows-unsigned/Cielata-Setup-x64.exe
+            target/windows-unsigned/SHA256SUMS.txt
+            cielata.tar.gz
+          if-no-files-found: error
+

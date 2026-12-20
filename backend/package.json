@@ -1,0 +1,1 @@
+{"name":"cielata-backend","private":true,"type":"module","dependencies":{"@neon/config":"^1.14.22","@neon/env":"^2.1.25","@neon/functions":"^0.11.0","hono":"^4.13.27","pg":"^8.23.1"}}

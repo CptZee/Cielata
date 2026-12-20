@@ -1,0 +1,41 @@
+<p align="center"><img src="assets/cielata.png" width="88" alt="Cielata logo"></p>
+
+# Cielata
+
+[![MIT license](https://img.shields.io/badge/License-MIT-8057D9)](LICENSE) [![Windows tests](https://github.com/CptZee/Cielata/actions/workflows/windows-tests.yml/badge.svg)](https://github.com/CptZee/Cielata/actions/workflows/windows-tests.yml) [![Windows x64](https://img.shields.io/badge/Windows-x64-0078D4)](WINDOWS-RELEASE.md) [![Rust edition 2024](https://img.shields.io/badge/Rust-2024-CE422B)](Cargo.toml) [![egui 0.31](https://img.shields.io/badge/egui-0.31-8057D9)](Cargo.toml) [![libmpv](https://img.shields.io/badge/playback-libmpv-654399)](prepare-player.ps1) [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-optional-4169E1)](DATABASE.md)
+
+A desktop media player for movies and series. Give each viewer their own watchlist, pick up an episode where you left off, and keep watching in a mini player while you browse.
+
+## What you can do
+
+- **Discover** movies and series together, follow upcoming releases, and arrange the rows on Home.
+- **Watch** local video or use a compatible add-on you configure. Choose audio and subtitle languages, save bookmarks, and set skip timings.
+- **Make it yours** with household profiles, TV mode, larger text, high contrast and reduced motion.
+- **Find a setting** in **Profile → Preferences**. Try `skip intro`, `cache`, or `audio` to filter sections as you type.
+
+## Run on Windows
+
+Install Rust with the MSVC toolchain and Visual Studio C++ Build Tools with a Windows SDK. From the repository root, run these commands in PowerShell.
+
+```powershell
+.\prepare-player.ps1 -Profile debug
+cargo run --locked
+```
+
+The preparation script downloads a pinned Windows libmpv archive and checks its SHA-256 digest before extraction. Run `cargo test --locked -- --test-threads=1` for the desktop tests. See [Windows release checks](WINDOWS-RELEASE.md) for manual testing and packaging.
+
+## Your data and connections
+
+A local profile works without a Cielata account. Settings and viewing data live in the **Data** folder beside the executable. Use a writable folder and keep it private.
+
+This source build ships without a hosted account service or Discord application ID. Catalogs, artwork, news, add-ons and other online features may still contact third parties. Torrent playback connects to peers and can expose your IP address. Use only content you have permission to access.
+
+[Services and configuration](SERVICES.md) · [Database](DATABASE.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+
+[Terms](TERMS.txt) · [Privacy](PRIVACY.txt) · [Community guidelines](COMMUNITY.txt) · [Credits](CREDITS.txt)
+
+## License
+
+Cielata is licensed under the [MIT License](LICENSE). Third-party dependencies retain their own licenses.
+
+Created by [Aaron James Mission](https://ajmission.dev).
