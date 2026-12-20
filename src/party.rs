@@ -1,4 +1,5 @@
 use super::*;
+use std::time::Instant;
 use std::{
     collections::{BTreeMap, VecDeque},
     io::{self, Read, Write},
@@ -65,6 +66,12 @@ struct Clock {
 struct Snapshot {
     title: Title,
     clock: Clock,
+    #[serde(default)]
+    buffering: BTreeMap<u64, bool>,
+    #[serde(default)]
+    waiting: bool,
+    #[serde(default)]
+    reports: bool,
     people: BTreeMap<u64, String>,
     chat: VecDeque<(String, String)>,
 }
@@ -76,6 +83,68 @@ struct Room {
     error: String,
     outbox: VecDeque<String>,
     player: bool,
+    buffering: bool,
+    policy: WaitPolicy,
+    simulate: Option<Instant>,
+    outage: Option<Instant>,
+}
+#[derive(Default)]
+struct WaitPolicy {
+    enabled: Option<bool>,
+    limit: Option<u64>,
+    stalled: BTreeMap<u64, Instant>,
+    started: Option<Instant>,
+    skipped: bool,
+}
+impl WaitPolicy {
+    fn update(&mut self, view: &Snapshot, now: Instant) -> bool {
+        self.stalled
+            .retain(|id, _| view.buffering.get(id) == Some(&true));
+        for (&id, &stalled) in &view.buffering {
+            if stalled && id != 0 {
+                self.stalled.entry(id).or_insert(now);
+            }
+        }
+        if self.stalled.is_empty() {
+            self.started = None;
+            self.skipped = false;
+        }
+        if !self.enabled.unwrap_or(view.people.len() <= 4)
+            || self.skipped
+            || !self
+                .stalled
+                .values()
+                .any(|t| now.duration_since(*t) >= Duration::from_secs(5))
+        {
+            return false;
+        }
+        let start = *self.started.get_or_insert(now);
+        if now.duration_since(start) >= Duration::from_secs(self.limit.unwrap_or(15)) {
+            self.skipped = true;
+        }
+        !self.skipped
+    }
+}
+impl Room {
+    fn simulated(&self) -> bool {
+        self.simulate.is_some_and(|end| end > Instant::now())
+    }
+    fn offline(&self) -> bool {
+        self.outage.is_some_and(|end| end > Instant::now())
+    }
+    fn lost(&mut self) -> bool {
+        self.connected = false;
+        let retry = self
+            .received
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(90));
+        self.error = if retry {
+            "Reconnecting..."
+        } else {
+            "Room unavailable. Check the invite and network."
+        }
+        .into();
+        retry
+    }
 }
 fn clean(s: &str, n: usize) -> String {
     s.trim()
@@ -189,14 +258,25 @@ impl Session {
                 } else {
                     "tick"
                 };
-                let (clock, text) = {
+                let (clock, text, buffering, waiting) = {
                     let mut r = room.lock().unwrap();
-                    (r.view.clock, r.outbox.pop_front())
+                    if !leaving && r.offline() {
+                        r.lost();
+                        drop(r);
+                        thread::sleep(TICK);
+                        continue;
+                    }
+                    (
+                        r.view.clock,
+                        r.outbox.pop_front(),
+                        r.buffering,
+                        r.view.waiting,
+                    )
                 };
                 let start = std::time::Instant::now();
                 let result = library::Library::room_call(
                     &auth,
-                    serde_json::json!({"name":name,"code":code,"title":title,"action":action,"clock":clock,"text":text}),
+                    serde_json::json!({"name":name,"code":code,"title":title,"action":action,"clock":clock,"text":text,"buffering":buffering,"waiting":waiting}),
                 );
                 if leaving {
                     break;
@@ -209,9 +289,11 @@ impl Session {
                         let mut r = room.lock().unwrap();
                         if host {
                             view.clock = r.view.clock;
+                            view.waiting = r.view.waiting;
                         } else if view.clock.playing {
                             view.clock.pos += start.elapsed().as_secs_f64() * 0.5;
                         }
+                        r.error.clear();
                         r.view = view;
                         r.connected = true;
                         r.received = Some(std::time::Instant::now());
@@ -219,6 +301,11 @@ impl Session {
                     }
                     error => {
                         let mut r = room.lock().unwrap();
+                        if r.lost() {
+                            drop(r);
+                            thread::sleep(Duration::from_secs(2));
+                            continue;
+                        }
                         r.error = error.err().unwrap_or_else(|| "Invalid title".into());
                         r.connected = false;
                         break;
@@ -251,6 +338,7 @@ impl Session {
             let mut r = room.lock().unwrap();
             r.connected = true;
             r.view.title = title;
+            r.view.reports = true;
             r.view
                 .people
                 .insert(0, format!("{} (host)", clean(name, 24)));
@@ -283,13 +371,18 @@ impl Session {
                                 let who = format!("{name} #{id}");
                                 room.lock().unwrap().view.people.insert(id, who.clone());
                                 while alive.load(Ordering::Acquire) {
-                                    let msg: String = read(&mut stream, 2048)?;
+                                    let packet: Value = read(&mut stream, 2048)?;
+                                    let msg = packet
+                                        .as_str()
+                                        .or_else(|| packet["text"].as_str())
+                                        .unwrap_or_default();
                                     if !alive.load(Ordering::Acquire) {
                                         break;
                                     }
                                     let snapshot = {
                                         let mut r = room.lock().unwrap();
-                                        chat(&mut r.view, who.clone(), &msg);
+                                        r.view.buffering.insert(id, packet["buffering"] == true);
+                                        chat(&mut r.view, who.clone(), msg);
                                         r.view.clone()
                                     };
                                     send(&mut stream, &snapshot)?;
@@ -299,7 +392,9 @@ impl Session {
                             };
 
                             let _ = run();
-                            room.lock().unwrap().view.people.remove(&id);
+                            let mut r = room.lock().unwrap();
+                            r.view.people.remove(&id);
+                            r.view.buffering.remove(&id);
                         }));
                     }
                     _ => thread::sleep(Duration::from_millis(100)),
@@ -316,13 +411,31 @@ impl Session {
             let run = || -> io::Result<()> {
                 let mut stream = TcpStream::connect_timeout(&addr.into(), Duration::from_secs(4))?;
                 config(&stream)?;
-                send(&mut stream, &Hello { key, name })?;
+                send(
+                    &mut stream,
+                    &Hello {
+                        key: key.clone(),
+                        name: name.clone(),
+                    },
+                )?;
                 while alive.load(Ordering::Acquire) {
-                    let msg = room.lock().unwrap().outbox.pop_front().unwrap_or_default();
+                    let msg = {
+                        let mut r = room.lock().unwrap();
+                        if r.offline() {
+                            return Err(io::Error::other("Simulated outage"));
+                        }
+                        let text = r.outbox.pop_front().unwrap_or_default();
+                        if r.view.reports {
+                            serde_json::json!({"text":text,"buffering":r.buffering})
+                        } else {
+                            Value::String(text)
+                        }
+                    };
                     send(&mut stream, &msg)?;
                     let view: Snapshot = read(&mut stream, 128 * 1024)?;
                     if !view.title.valid()
                         || !(0.0..=864000.).contains(&view.clock.pos)
+                        || view.buffering.len() > 8
                         || view.people.len() > 8
                         || view.chat.len() > 40
                     {
@@ -330,17 +443,28 @@ impl Session {
                     }
                     {
                         let mut r = room.lock().unwrap();
+                        if r.received.is_some()
+                            && (view.title.id != r.view.title.id
+                                || view.title.episode != r.view.title.episode)
+                        {
+                            return Err(io::Error::other("Room changed"));
+                        }
                         r.connected = true;
+                        r.received = Some(Instant::now());
+                        r.error.clear();
                         r.view = view;
                     }
                     thread::sleep(TICK);
                 }
                 Ok(())
             };
-            if run().is_err() {
-                let mut r = room.lock().unwrap();
-                r.connected = false;
-                r.error = "Room closed or unavailable. Check the invite and network.".into();
+            while alive.load(Ordering::Acquire) {
+                if room.lock().unwrap().offline() {
+                    room.lock().unwrap().lost();
+                } else if run().is_ok() || !room.lock().unwrap().lost() {
+                    break;
+                }
+                thread::sleep(Duration::from_secs(1));
             }
         });
         session
@@ -365,54 +489,65 @@ impl Bridge {
             let mut previous = String::new();
             let mut last = std::time::Instant::now();
             while alive.load(Ordering::Acquire) && room.lock().unwrap().player {
-                if host {
-                    if let Ok(line) = std::fs::read_to_string(dir.join("position")) {
-                        if !line.is_empty() && line != previous {
-                            let mut parts = line.split_whitespace();
-                            if let (Some(pos), Some(play), Some(_)) = (
-                                parts.next().and_then(|v| v.parse::<f64>().ok()),
-                                parts.next(),
-                                parts.next(),
-                            ) {
-                                if pos.is_finite() && pos >= 0. {
-                                    room.lock().unwrap().view.clock = Clock {
+                if let Ok(line) = std::fs::read_to_string(dir.join("position")) {
+                    if !line.is_empty() && line != previous {
+                        let mut parts = line.split_whitespace();
+                        if let (Some(pos), Some(play), Some(_)) = (
+                            parts.next().and_then(|v| v.parse::<f64>().ok()),
+                            parts.next(),
+                            parts.next(),
+                        ) {
+                            if pos.is_finite() && pos >= 0. {
+                                let mut r = room.lock().unwrap();
+                                if !host {
+                                    r.buffering = parts.next() == Some("1");
+                                }
+                                last = Instant::now();
+                                if host {
+                                    r.view.clock = Clock {
                                         pos,
                                         ready: true,
                                         playing: play == "1",
                                     };
-                                    last = std::time::Instant::now();
                                 }
                             }
-                            previous = line;
                         }
+                        previous = line;
                     }
+                }
+                if host {
                     if last.elapsed() > Duration::from_secs(2) {
                         room.lock().unwrap().view.clock.playing = false;
                     }
                 } else {
-                    let clock = {
-                        let r = room.lock().unwrap();
-                        if !r.connected {
-                            break;
+                    let (clock, simulate, stale) = {
+                        let mut r = room.lock().unwrap();
+                        if last.elapsed() > Duration::from_secs(2) {
+                            r.buffering = false;
                         }
                         let mut clock = r.view.clock;
+                        let stale = !r.connected
+                            || r.received
+                                .is_none_or(|at| at.elapsed() > Duration::from_secs(3));
                         if let Some(at) = r.received {
-                            if at.elapsed().as_secs() > 5 {
+                            if stale {
                                 clock.playing = false;
                             }
                             if clock.playing {
                                 clock.pos += at.elapsed().as_secs_f64();
                             }
                         }
-                        clock
+                        (clock, r.simulated(), stale)
                     };
                     seq += 1;
                     let _ = std::fs::write(
                         dir.join("sync"),
                         format!(
-                            "{seq} {:.3} {}",
+                            "{seq} {:.3} {} {} {}",
                             clock.pos,
-                            u8::from(clock.ready && clock.playing)
+                            u8::from(clock.ready && clock.playing),
+                            u8::from(simulate),
+                            u8::from(stale)
                         ),
                     );
                 }
@@ -427,6 +562,7 @@ impl Drop for Bridge {
     fn drop(&mut self) {
         let mut r = self.room.lock().unwrap();
         r.player = false;
+        r.buffering = false;
         drop(r);
         if let Some(worker) = self.worker.lock().unwrap().take() {
             let _ = worker.join();
@@ -526,6 +662,29 @@ impl Party {
             self.name = clean(name, 24);
             self.named = true;
         }
+    }
+    pub fn hold_host(&self, key: &str, buffering: bool) -> bool {
+        let Some(s) = &self.session else { return false };
+        if s.invite.is_none() {
+            return false;
+        }
+        let mut r = s.room.lock().unwrap();
+        let t = &r.view.title;
+        let expected = if t.episode.is_empty() {
+            &t.id
+        } else {
+            &t.episode
+        };
+        if key != expected {
+            return false;
+        }
+        let simulated = r.simulated();
+        r.buffering = buffering || simulated;
+        let status = r.buffering;
+        r.view.buffering.insert(0, status);
+        let Room { policy, view, .. } = &mut *r;
+        view.waiting = policy.update(view, Instant::now());
+        simulated || view.waiting
     }
     pub fn sync_host(&self, key: &str, position: f64, playing: bool, ready: bool) {
         let Some(s) = &self.session else { return };
@@ -656,10 +815,50 @@ impl Party {
             let mut r = s.room.lock().unwrap();
             if !r.error.is_empty() {
                 ui.label(&r.error);
+                #[cfg(debug_assertions)]
+                if r.offline() && ui.button("End simulated disconnect").clicked() {
+                    r.outage = None;
+                }
             } else if !r.connected {
                 crate::skeleton::inline(ui);
                 ui.label("Connecting…");
             } else {
+                let hosting = s.invite.is_some();
+                if hosting {
+                    let mut enabled = r.policy.enabled.unwrap_or(r.view.people.len() <= 4);
+                    if ui.checkbox(&mut enabled, "Wait for everyone").changed() {
+                        r.policy.enabled = Some(enabled);
+                    }
+                    if enabled {
+                        let mut limit = r.policy.limit.unwrap_or(15);
+                        if ui
+                            .add(egui::Slider::new(&mut limit, 5..=30).text("Max wait (s)"))
+                            .changed()
+                        {
+                            r.policy.limit = Some(limit);
+                        }
+                    }
+                    if r.view.waiting && ui.button("Continue without waiting").clicked() {
+                        r.policy.skipped = true;
+                    }
+                }
+                #[cfg(debug_assertions)]
+                ui.collapsing("Developer - Network simulation", |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for secs in [2, 8, 30] {
+                            if ui.button(format!("Buffer {secs}s")).clicked() {
+                                r.simulate = Some(Instant::now() + Duration::from_secs(secs));
+                            }
+                        }
+                        if !hosting && ui.button("Disconnect 20s").clicked() {
+                            r.outage = Some(Instant::now() + Duration::from_secs(20));
+                        }
+                        if ui.button("Reset").clicked() {
+                            r.simulate = None;
+                            r.outage = None;
+                        }
+                    });
+                });
                 let v = &r.view;
                 ui.heading(&v.title.name);
                 if !v.title.episode.is_empty() {
@@ -682,7 +881,9 @@ impl Party {
                         ui.visuals().hyperlink_color,
                         format!(
                             "{}  ·  {:02}:{:02}:{:02}",
-                            if !v.clock.ready {
+                            if v.waiting {
+                                "Waiting for everyone"
+                            } else if !v.clock.ready {
                                 "Waiting for host"
                             } else if v.clock.playing {
                                 "Playing"
@@ -697,7 +898,15 @@ impl Party {
                     ui.label(format!(
                         "{} / 8   {}",
                         v.people.len(),
-                        v.people.values().cloned().collect::<Vec<_>>().join(", ")
+                        v.people
+                            .iter()
+                            .map(|(id, name)| if v.buffering.get(id) == Some(&true) {
+                                format!("{name} (buffering)")
+                            } else {
+                                name.clone()
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", ")
                     ));
                 });
                 if !in_player {
@@ -823,6 +1032,51 @@ mod tests {
         )
     }
     #[test]
+    fn wait_timeout_and_override() {
+        let mut policy = WaitPolicy::default();
+        let mut view = Snapshot::default();
+        let start = Instant::now();
+        let at = |sec| start + Duration::from_secs(sec);
+        view.buffering.insert(1, true);
+        assert!(!policy.update(&view, at(0)));
+        assert!(!policy.update(&view, at(4)));
+        assert!(policy.update(&view, at(5)));
+        assert!(!policy.update(&view, at(20)));
+        assert!(!policy.update(&view, at(40)));
+        view.buffering.clear();
+        assert!(!policy.update(&view, at(41)));
+        view.buffering.insert(2, true);
+        view.people = (0..5).map(|i| (i, i.to_string())).collect();
+        assert!(!policy.update(&view, at(42)));
+        assert!(!policy.update(&view, at(48)));
+        policy.enabled = Some(true);
+        assert!(policy.update(&view, at(49)));
+        policy.skipped = true;
+        assert!(!policy.update(&view, at(50)));
+    }
+    #[test]
+    fn three_members_reconnect() {
+        let (host, guest) = pair();
+        let h = host.session.as_ref().unwrap();
+        let (addr, key) = parse(h.invite.as_ref().unwrap()).unwrap();
+        let other = Session::join(addr, key, "Other".into());
+        let g = &guest.session.as_ref().unwrap().room;
+        g.lock().unwrap().buffering = true;
+        wait(|| {
+            let r = other.room.lock().unwrap();
+            r.view.people.len() == 3 && r.view.buffering.values().any(|v| *v)
+        });
+        g.lock().unwrap().outage = Some(Instant::now() + Duration::from_secs(1));
+        wait(|| !g.lock().unwrap().connected);
+        g.lock().unwrap().buffering = false;
+        host.sync_host("tt123:1:2", 75., true, true);
+        wait(|| {
+            let r = g.lock().unwrap();
+            r.connected && r.view.clock.pos == 75. && r.view.people.len() == 3
+        });
+        assert!(other.room.lock().unwrap().connected);
+    }
+    #[test]
     fn rejects_invalid_invites() {
         assert!(parse("lumen://127.0.0.1:10000/short").is_none());
         assert!(parse(&format!("lumen://8.8.8.8:1234/{}", token().unwrap())).is_none());
@@ -911,6 +1165,22 @@ mod tests {
             p.frame([160, 90]);
             q.frame([160, 90]);
             !q.flag(c"pause")
+        });
+        let h = &host.session.as_ref().unwrap().room;
+        let g = &guest.session.as_ref().unwrap().room;
+        g.lock().unwrap().simulate = Some(Instant::now() + Duration::from_secs(8));
+        wait(|| {
+            p.frame([160, 90]);
+            q.frame([160, 90]);
+            q.flag(c"pause") && h.lock().unwrap().view.buffering.values().any(|v| *v)
+        });
+        assert!(!p.flag(c"pause"));
+        thread::sleep(Duration::from_millis(850));
+        g.lock().unwrap().simulate = None;
+        wait(|| {
+            p.frame([160, 90]);
+            q.frame([160, 90]);
+            !q.flag(c"pause") && q.number(c"speed") > 1.0
         });
         drop(host);
         wait(|| {

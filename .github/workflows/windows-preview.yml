@@ -17,9 +17,9 @@ jobs:
     timeout-minutes: 45
     env:
       CIELATA_DISCORD_APP_ID: "${{ vars.CIELATA_DISCORD_APP_ID || '1583392637799506112' }}"
-      CIELATA_AUTH_URL: ${{ vars.CIELATA_AUTH_URL }}
+      CIELATA_AUTH_URL: ${{ vars.CIELATA_PREVIEW_AUTH_URL }}
       CIELATA_METRICS_URL: ${{ secrets.CIELATA_METRICS_URL }}
-      CIELATA_API_URL: ${{ vars.CIELATA_API_URL }}
+      CIELATA_API_URL: ${{ vars.CIELATA_PREVIEW_API_URL }}
     steps:
       - uses: actions/checkout@v4
         with:
