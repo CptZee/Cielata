@@ -26,7 +26,7 @@ Discovery and activity sharing
 
 Custom lists, follows and hidden titles stay in the local profile. Private mode pauses automatic playback history, source learning, Trakt playback reports and rich presence for this session. It does not hide network requests or watch party activity, or prevent explicit saves.
 
-Under Profile > Privacy you can opt in separately to sharing activity with mutual Cielata friends and with Discord. Both start off. Activity can include browsing, playing or paused status, title and episode. Presence does not send media paths or source links. Discord receives activity through its desktop client and displays it according to your Discord settings. Cielata sends friends activity to Neon about every 30 seconds. Friends can no longer see it after 75 seconds without a refresh. A stored status can remain until cleared, replaced or cleaned up on a subsequent request. Turn off either option to stop sharing with that audience.
+Under Profile > Privacy you can opt in separately to sharing activity with mutual Cielata friends and with Discord. Both start off. Activity can include browsing, playing or paused status, title and episode. Presence does not send media paths or source links. Discord activity can also include episode names, public poster URLs and playback timing. Discord receives activity through its desktop client and displays it according to your Discord settings. Cielata sends friends activity to Neon about every 30 seconds. Friends can no longer see it after 75 seconds without a refresh. A stored status can remain until cleared, replaced or cleaned up on a subsequent request. Turn off either option to stop sharing with that audience.
 
 Online services and recipients
 
