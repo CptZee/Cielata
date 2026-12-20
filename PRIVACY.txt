@@ -6,6 +6,12 @@ Personal information controller for Cielata services
 Aaron James R. Mission, Philippines
 ajmission28@gmail.com
 
+Optional usage analytics
+
+You can decline without losing access. This installation-wide choice applies across profiles and private mode. If enabled, each launch reports its platform and the UTC day of the previous confirmed report, or a first-report flag. We estimate adoption and frequency from counts grouped by day. Reports exclude account and device IDs and viewing history. The service host receives network information including IP addresses.
+
+We show 730 UTC days of aggregate trends for year-over-year comparisons. The next report or dashboard load removes older daily buckets. A single cumulative first-report count remains for the life of the service. We cannot separate individual contributions from totals. The app keeps your choice and last confirmed reporting day locally until cleared or replaced. To stop future reports, turn off usage analytics in desktop Profile > Privacy or mobile Settings. Contact the controller above with privacy questions.
+
 Your choices
 
 To prevent duplicate changes after connection loss, Cielata stores the account ID, request identifier, request fingerprint, time and any library revision. Retry records are valid for 24 hours. Later writes remove expired records in batches. Account deletion removes linked retry records.

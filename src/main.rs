@@ -361,6 +361,7 @@ mod presence;
 mod presentation;
 mod presets;
 mod preview;
+mod analytics;
 mod privacy;
 mod profiles;
 mod quick;
@@ -3106,7 +3107,10 @@ fn main() -> eframe::Result {
     #[cfg(windows)]
     let tag = instance.tag.clone();
     let persistence_path = match storage::settings() {
-        Ok(path) => Some(path),
+        Ok(path) => {
+            analytics::start(path.parent().expect("settings folder"));
+            Some(path)
+        },
         Err(error) => {
             rfd::MessageDialog::new().set_title("Cielata needs a writable folder")
                 .set_level(rfd::MessageLevel::Error)
@@ -3226,6 +3230,9 @@ fn official_provider_switches() {
 
 impl App {
     fn data_controls(&mut self, ui: &mut egui::Ui) {
+        if analytics::endpoint().is_some() {
+            title::section(ui, "Optional usage analytics", analytics::settings);
+        }
         title::section(ui, "Your data", |ui| {
             ui.weak("Export ratings, library, progress, bookmarks, searches, follows and homepage choices as unencrypted JSON. Keep the file private.");
             if ui.button("Export profile data").clicked() {

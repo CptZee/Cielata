@@ -7,6 +7,8 @@ The desktop build reads the following optional values when Cargo compiles the ap
 | `CIELATA_AUTH_URL` | Desktop and backend | Your HTTPS Neon Auth base ending in `/neondb/auth`, without a trailing slash |
 | `CIELATA_API_URL` | Desktop | Your HTTPS library service base with a trailing slash |
 | `CIELATA_DISCORD_APP_ID` | Desktop | Numeric public application ID for optional Discord presence |
+| `CIELATA_METRICS_URL` | Desktop | Public HTTPS reporting endpoint ending in `/analytics/v2/desktop`. Omit to disable analytics. |
+| `CIELATA_ANALYTICS_PASSWORD` | Metrics backend only | Private dashboard password. Never embed in clients. |
 | `DATABASE_URL` | Backend only | Private PostgreSQL connection string from the hosting environment |
 
 Set both desktop service URLs to use account features. Configure the same authentication base on the backend. Rebuild the desktop app after changing these values. Keep the database URL, signing credentials and all access tokens out of desktop builds.

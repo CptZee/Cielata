@@ -1,7 +1,7 @@
 name: Windows preview
 on:
   push:
-    branches: [codex/preview]
+    branches: [preview]
   workflow_dispatch:
 
 permissions:
@@ -12,12 +12,13 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/codex/preview'
+    if: github.ref == 'refs/heads/preview'
     runs-on: windows-latest
     timeout-minutes: 45
     env:
       CIELATA_DISCORD_APP_ID: "${{ vars.CIELATA_DISCORD_APP_ID || '1583392637799506112' }}"
       CIELATA_AUTH_URL: ${{ vars.CIELATA_AUTH_URL }}
+      CIELATA_METRICS_URL: ${{ secrets.CIELATA_METRICS_URL }}
       CIELATA_API_URL: ${{ vars.CIELATA_API_URL }}
     steps:
       - uses: actions/checkout@v4
@@ -53,7 +54,7 @@ jobs:
           set -euo pipefail
           files=(Cielata-Portable-x64.zip Cielata-Setup-x64.exe SHA256SUMS.txt)
           tr -d '\r' < SHA256SUMS.txt | sha256sum --check -
-          head=$(gh api "repos/$GH_REPO/git/ref/heads/codex/preview" --jq .object.sha)
+          head=$(gh api "repos/$GH_REPO/git/ref/heads/preview" --jq .object.sha)
           if [[ "$head" != "$GITHUB_SHA" ]]; then
             echo "Skipping superseded preview"
             exit 0
