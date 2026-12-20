@@ -28,6 +28,12 @@ cargo run --locked
 
 The preparation script downloads a pinned Windows libmpv archive and checks its SHA-256 digest before extraction. Run `cargo test --locked -- --test-threads=1` for the desktop tests. See [Windows release checks](WINDOWS-RELEASE.md) for manual testing and packaging.
 
+### Update and restart on Windows x64
+
+Set `$env:CIELATA_UPDATE_REPO = 'owner/repository'` before running `./package-windows.ps1`. Use a public GitHub repository controlled by the publisher. Publish the generated `Cielata-Portable-x64.zip` under that exact name on a stable release tagged with the new Cargo version (for example `v0.4.1`). Build the replacement with the same setting for future checks.
+
+Cielata checks the latest release in the background at startup. A runtime override or the GitHub Actions repository alone can show release links but cannot authorize installation from another repository. Update & restart requires a newer stable version and a SHA-256 digest supplied by GitHub. Choosing it closes Cielata, downloads the ZIP, checks its digest, applies the portable update and reopens the app. If the download fails, reopen Cielata manually. The digest checks integrity against the selected repository and does not authenticate the publisher independently. Protect release access accordingly.
+
 ## Your data and connections
 
 A local profile works without a Cielata account. Settings and viewing data live in the **Data** folder beside the executable. Use a writable folder and keep it private.

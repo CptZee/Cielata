@@ -42,6 +42,10 @@ Community services process account identifiers, handles, posts, ratings, votes, 
 
 Catalog, artwork, news, trailer, localization, subtitle and stream services may receive your IP address, search terms, title or episode IDs, language, configuration or requests needed for those features. Enabled add-ons may receive IDs automatically. Torrent peers see network information and may receive media pieces. Trakt can receive watchlist and playback information when authorized separately. Review external providers’ privacy notices. Services and infrastructure may process information outside the Philippines.
 
+Desktop updates
+
+When a release repository is configured, Cielata checks GitHub at startup. GitHub receives your IP address, the repository requested and the Cielata user agent. Choosing Update & restart downloads the Windows package from GitHub and its delivery providers. The check does not send your viewing history or profile.
+
 Retention and control
 
 Local records remain until removed, overwritten or cleared. Downloads and exported copies can remain separately. To reset an installation, close the app and remove its Data folder only after preserving what you need. This removes all local profiles there. Cloud records may persist until replaced, deleted or the account is closed. Community records may remain until removed or no longer needed. Inactive internet rooms become eligible for cleanup after two minutes without a heartbeat. Operational logs and backup copies may outlast active data. Exact provider retention schedules require confirmation before publication. Legal or safety obligations may require limited retention.
