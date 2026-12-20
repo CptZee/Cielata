@@ -1,0 +1,11 @@
+import {Hono} from "hono";
+import {attachDatabasePool} from "@neon/functions";
+import pg from "pg";
+import {analytics} from "./analytics.mjs";
+const pool = new pg.Pool({connectionString:process.env.DATABASE_URL,max:3,connectionTimeoutMillis:5000,allowExitOnIdle:true});
+pool.on("error",()=>console.error("Analytics database unavailable"));
+attachDatabasePool(pool);
+const app = new Hono({strict:false});
+app.onError(()=>new Response("Unavailable",{status:503}));
+analytics(app,pool);
+export default app;

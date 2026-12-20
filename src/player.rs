@@ -36,6 +36,7 @@ pub struct Player {
     pub next_label: Option<String>,
     countdown: Option<f64>,
     cancelled: bool,
+    party_paused: bool,
     options: bool,
     settings_tab: usize,
     stats: bool,
@@ -88,6 +89,7 @@ struct State {
     ended: bool,
 }
 enum Cmd {
+    PartyPause(bool),
     Speed(f64),
     Activate(f32, bool, Option<crate::quick::Lease>),
     Park(bool),
@@ -332,6 +334,9 @@ impl Work {
         while !self.cancel.load(Ordering::Acquire) {
             for action in self.rx.try_iter() {
                 match action {
+                    Cmd::PartyPause(on) => {
+                        engine.command(&["set", "pause", if on { "yes" } else { "no" }])?;
+                    }
                     Cmd::Speed(speed) => engine.command(&["set", "speed", &speed.to_string()])?,
                     Cmd::Activate(vol, mute, lease) => {
                         *promoted_lease = lease;
@@ -904,6 +909,7 @@ impl Player {
         self.key = if episode.is_empty() { id } else { episode }.into();
         self.skip = Default::default();
         self.countdown = None;
+        self.party_paused = false;
         self.cancelled = false;
         self.advance = false;
         self.next_label = None;
@@ -1180,6 +1186,14 @@ impl Player {
             self.tap = None;
         }
         let mut s = live.shared.lock().unwrap();
+        let hold = party.hold_host(&self.key, s.buffering);
+        if hold && !s.paused && !self.party_paused && !s.ended {
+            send(Cmd::PartyPause(true));
+            self.party_paused = true;
+        } else if !hold && self.party_paused {
+            send(Cmd::PartyPause(false));
+            self.party_paused = false;
+        }
         party.sync_host(
             &self.key,
             s.position,

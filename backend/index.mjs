@@ -155,7 +155,11 @@ writes.post("/room",bodyLimit({maxSize:4096}),guarded(pool,"/room",async (c,pool
     if(!s.members[uid]&&Object.keys(s.members).length>=8)return c.json({error:"Room full"},409);
     if(b.action==="leave")delete s.members[uid];
     else{
-      s.members[uid]={name,time:now};
+      const slots=new Set(Object.values(s.members).map(m=>m.slot));
+      let slot=host?0:s.members[uid]?.slot;
+      if(slot==null){slot=1;while(slots.has(slot))slot++;}
+      s.members[uid]={name,time:now,slot,buffering:b.buffering===true};
+      if(host)s.waiting=b.waiting===true;
       if(host&&b.clock&&Number.isFinite(b.clock.pos)&&b.clock.pos>=0&&b.clock.pos<604800){
         s.clock={pos:b.clock.pos,ready:b.clock.ready===true,playing:b.clock.playing===true};
       }
@@ -167,10 +171,15 @@ writes.post("/room",bodyLimit({maxSize:4096}),guarded(pool,"/room",async (c,pool
     await db.query("UPDATE cielata.rooms SET state=$1,heartbeat=CASE WHEN host=$2 THEN clock_timestamp() ELSE heartbeat END WHERE code=$3",[s,uid,b.code]);
 
     }
-    const people=Object.fromEntries(Object.values(s.members).map((m,i)=>[i,m.name]));
+    const people={},buffering={};
+    for(const [i,[id,m]] of Object.entries(s.members).entries()){
+      const slot=id===room.host?0:(m.slot??(10+i));
+      people[slot]=m.name;
+      buffering[slot]=m.buffering===true && now-m.time<5000;
+    }
     if(!host&&room.age>5)s.clock.playing=false;
     if(!host&&s.clock.playing)s.clock.pos+=Math.max(0,room.age);
-    return c.json({title:s.title,clock:s.clock,chat:s.chat,people});
+    return c.json({title:s.title,clock:s.clock,chat:s.chat,people,buffering,waiting:s.waiting===true});
 
  }));
 writes.post("/community",bodyLimit({maxSize:8192}),guarded(pool,"/community",async (c,pool,b)=>{
